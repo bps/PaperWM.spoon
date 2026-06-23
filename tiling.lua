@@ -36,7 +36,7 @@ function Tiling.tileColumn(windows, bounds, h, w, id, h4id)
     local bottom_gap = Tiling.PaperWM.windows.getGap("bottom")
 
     for _, window in ipairs(windows) do
-        frame = window:frame()
+        frame = Tiling.PaperWM.windows.getFrame(window)
         w = w or frame.w -- take given width or width of first window
         if bounds.x then -- set either left or right x coord
             frame.x = bounds.x
@@ -124,7 +124,7 @@ function Tiling.tileSpace(space, anchor_window)
     local canvas <const> = Tiling.PaperWM.windows.getCanvas(screen)
 
     -- make sure anchor window is on screen
-    local anchor_frame = anchor_window:frame()
+    local anchor_frame = Tiling.PaperWM.windows.getFrame(anchor_window)
     anchor_frame.x = math.max(anchor_frame.x, canvas.x)
     anchor_frame.w = math.min(anchor_frame.w, canvas.w)
     anchor_frame.h = math.min(anchor_frame.h, canvas.h)

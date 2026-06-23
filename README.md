@@ -249,6 +249,10 @@ PaperWM.app_widths = {
 }
 ```
 
+Some macOS applications report an incorrect accessibility frame after PaperWM
+moves them. PaperWM caches the last requested frame for tiled windows to avoid
+using those incorrect values in later layout calculations.
+
 Some applications report windows as non-maximizable even though those windows can
 still be tiled correctly. Set `PaperWM.allow_non_maximizable_window` to opt in
 specific windows:

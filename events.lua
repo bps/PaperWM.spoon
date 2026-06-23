@@ -101,6 +101,8 @@ function Events.windowEventHandler(window, event, self)
     elseif event == "windowFullscreened" then
         space = self.windows.removeWindow(window, true) -- don't focus new window if fullscreened
     elseif event == "AXWindowMoved" or event == "AXWindowResized" then
+        if self.windows.isFrameEventSuppressed(window) then return end
+        self.windows.invalidateFrame(window)
         space = Spaces.windowSpaces(window)[1]
     end
 
@@ -122,7 +124,7 @@ local function slide_windows(self, space, screen_frame)
         local window = Window.get(id)
         if window then
             self.state.uiWatcherStop(id)
-            local frame = window:frame()
+            local frame = self.windows.getFrame(window)
             table.insert(windows, { window = window, frame = frame, x = x })
         end
     end
@@ -136,6 +138,7 @@ local function slide_windows(self, space, screen_frame)
                 item.x = item.x + dx                               -- scroll left or right
                 item.frame.x = math.max(left_margin - item.frame.w, math.min(item.x, right_margin))
                 item.window:setTopLeft(item.frame.x, item.frame.y) -- avoid the animationDuration
+                self.windows.setFrameCache(item.window, item.frame)
             end
         end
     end
@@ -147,7 +150,7 @@ local function slide_windows(self, space, screen_frame)
     -- ensure a focused window is on screen
     local focused_window = Window.focusedWindow()
     if focused_window then
-        local frame = focused_window:frame()
+        local frame = self.windows.getFrame(focused_window)
         local visible_window = (function()
             if frame.x < screen_frame.x then
                 return self.windows.getFirstVisibleWindow(space, screen_frame,
@@ -237,7 +240,7 @@ function Events.mouseHandler(self)
         if not space then return end
         for id, _ in pairs(self.state.xPositions(space)) do
             local window = Window.get(id)
-            if window and cursor:inside(window:frame()) then return window end
+            if window and cursor:inside(self.windows.getFrame(window)) then return window end
         end
     end
 

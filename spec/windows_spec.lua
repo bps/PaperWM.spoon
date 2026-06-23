@@ -74,6 +74,24 @@ describe("PaperWM.windows", function()
             assert.is_not_nil(state.ui_watchers[101])
         end)
 
+        it("should add Finder windows with tabs", function()
+            local win = mock_window(101, "Test Window", nil)
+            win.tabCount = function() return 2 end
+            win.application = function() return { bundleID = function() return "com.apple.finder" end } end
+
+            local space = Windows.addWindow(win)
+
+            local state = Windows.PaperWM.state.get()
+            assert.are.equal(1, space)
+            assert.are.equal(1, #state.window_list[space])
+            assert.are.equal(1, #state.window_list[space][1])
+            assert.are.equal(win, state.window_list[space][1][1])
+            assert.is_not_nil(state.index_table[101])
+            assert.are.equal(1, state.index_table[101].col)
+            assert.are.equal(1, state.index_table[101].row)
+            assert.is_not_nil(state.ui_watchers[101])
+        end)
+
         it("should add Safari windows with tabs", function()
             local win = mock_window(101, "Test Window", nil)
             win.tabCount = function() return 2 end
@@ -160,6 +178,82 @@ describe("PaperWM.windows", function()
             Windows.addWindow(win)
 
             assert.are.equal(492, win:frame().w)
+        end)
+    end)
+
+    describe("frame cache", function()
+        it("should use the requested frame when the reported width differs after moving", function()
+            local requested = { x = 0, y = 0, w = 100, h = 100 }
+            local win = mock_window(101, "Test Window")
+            win.frame = function()
+                return {
+                    x = requested.x,
+                    y = requested.y,
+                    w = requested.w + 28,
+                    h = requested.h,
+                    x2 = requested.x + requested.w + 28,
+                    y2 = requested.y + requested.h,
+                    center = { x = requested.x + ((requested.w + 28) / 2), y = requested.y + (requested.h / 2) },
+                }
+            end
+            win.setFrame = function(_, new_frame)
+                requested = { x = new_frame.x, y = new_frame.y, w = new_frame.w, h = new_frame.h }
+            end
+
+            Windows.moveWindow(win, { x = 10, y = 20, w = 300, h = 400 })
+
+            assert.are.equal(328, win:frame().w)
+            assert.are.equal(300, Windows.getFrame(win).w)
+        end)
+
+        it("should suppress PaperWM's own late frame events after moving", function()
+            local win = mock_window(101, "Test Window")
+            local callbacks = {}
+            local do_after = hs.timer.doAfter
+            hs.timer.doAfter = function(_, fn)
+                table.insert(callbacks, fn)
+            end
+
+            local ok, err = pcall(function()
+                Windows.moveWindow(win, { x = 10, y = 20, w = 300, h = 400 })
+
+                assert.is_true(Windows.isFrameEventSuppressed(win))
+                callbacks[1]()
+                assert.is_false(Windows.isFrameEventSuppressed(win))
+            end)
+            hs.timer.doAfter = do_after
+            assert(ok, err)
+        end)
+
+        it("should tile from the cached requested width instead of a misreported width", function()
+            mock_paperwm.external_bar = nil
+            local requested = { x = 0, y = 0, w = 100, h = 100 }
+            local win1 = mock_window(101, "Window 1", requested)
+            win1.frame = function()
+                return {
+                    x = requested.x,
+                    y = requested.y,
+                    w = requested.w + 28,
+                    h = requested.h,
+                    x2 = requested.x + requested.w + 28,
+                    y2 = requested.y + requested.h,
+                    center = { x = requested.x + ((requested.w + 28) / 2), y = requested.y + (requested.h / 2) },
+                }
+            end
+            win1.setFrame = function(_, new_frame)
+                requested = { x = new_frame.x, y = new_frame.y, w = new_frame.w, h = new_frame.h }
+            end
+            local win2 = mock_window(102, "Window 2", { x = 200, y = 0, w = 100, h = 100 })
+
+            Windows.addWindow(win1)
+            Windows.addWindow(win2)
+            Windows.moveWindow(win1, { x = 0, y = 0, w = 100, h = 100 })
+            focused_window = win1
+
+            Tiling.tileSpace(1)
+
+            assert.are.equal(100, Windows.getFrame(win1).w)
+            assert.are.equal(116, win2:frame().x)
         end)
     end)
 

@@ -8,6 +8,7 @@ local window_list = {} -- 3D array of tiles in order of [space][x][y]
 local index_table = {} -- dictionary of {space, x, y} with window id for keys
 local ui_watchers = {} -- dictionary of uielement watchers with window id for keys
 local x_positions = {} -- dictionary of horizontal positions with [space][id] for keys
+local window_frames = {} -- dictionary of requested window frames with window id for keys
 ---public state
 State.is_floating = {} -- dictionary of boolean with window id for keys
 State.prev_focused_window = nil ---@type Window|nil
@@ -26,6 +27,7 @@ function State.clear()
     index_table = {}
     ui_watchers = {}
     x_positions = {}
+    window_frames = {}
     State.is_floating = {}
     State.prev_focused_window = nil
     State.pending_window = nil
@@ -155,6 +157,26 @@ function State.xPositions(space)
     })
 end
 
+---get the cached frame PaperWM most recently requested for a window
+---@param id number Window ID
+---@return Frame|nil
+function State.windowFrame(id)
+    return window_frames[id]
+end
+
+---cache the frame PaperWM most recently requested for a window
+---@param id number Window ID
+---@param frame Frame
+function State.setWindowFrame(id, frame)
+    window_frames[id] = frame
+end
+
+---clear the cached requested frame for a window
+---@param id number Window ID
+function State.clearWindowFrame(id)
+    window_frames[id] = nil
+end
+
 ---check for the presence of a window in the tiled list
 ---@param id number Window ID
 ---@return boolean
@@ -169,6 +191,7 @@ function State.get()
         index_table = index_table,
         ui_watchers = ui_watchers,
         x_positions = x_positions,
+        window_frames = window_frames,
         is_floating = State.is_floating,
         prev_focused_window = State.prev_focused_window,
         pending_window = State.pending_window,
@@ -208,6 +231,12 @@ function State.dump()
             local window = hs.window(id)
             table.insert(output, string.format("    Window %s (%d): x=%d", window and window:title() or "nil", id, x))
         end
+    end
+
+    table.insert(output, "\nwindow_frames:")
+    for id, frame in pairs(window_frames) do
+        table.insert(output, string.format("  Window ID %d: x=%s, y=%s, w=%s, h=%s",
+            id, tostring(frame.x), tostring(frame.y), tostring(frame.w), tostring(frame.h)))
     end
 
     if State.prev_focused_window then

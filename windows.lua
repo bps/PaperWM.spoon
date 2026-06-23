@@ -28,6 +28,82 @@ function Windows.init(paperwm)
     Windows.PaperWM = paperwm
 end
 
+local FrameMeta = {}
+
+function FrameMeta.__index(frame, key)
+    if key == "x2" then
+        return frame.x + frame.w
+    elseif key == "y2" then
+        return frame.y + frame.h
+    elseif key == "center" then
+        return { x = frame.x + (frame.w / 2), y = frame.y + (frame.h / 2) }
+    end
+end
+
+function FrameMeta.__newindex(frame, key, value)
+    if key == "x2" then
+        rawset(frame, "w", value - frame.x)
+    elseif key == "y2" then
+        rawset(frame, "h", value - frame.y)
+    elseif key == "center" then
+        rawset(frame, "x", value.x - (frame.w / 2))
+        rawset(frame, "y", value.y - (frame.h / 2))
+    else
+        rawset(frame, key, value)
+    end
+end
+
+local function copyFrame(frame)
+    return setmetatable({
+        x = frame.x,
+        y = frame.y,
+        w = frame.w,
+        h = frame.h,
+    }, FrameMeta)
+end
+
+local function frameEquals(a, b)
+    return a.x == b.x and a.y == b.y and a.w == b.w and a.h == b.h
+end
+
+local frame_event_suppression = {}
+
+local function suppressFrameEvents(id, duration)
+    local token = (frame_event_suppression[id] or 0) + 1
+    frame_event_suppression[id] = token
+    Timer.doAfter(duration, function()
+        if frame_event_suppression[id] == token then frame_event_suppression[id] = nil end
+    end)
+end
+
+---return true when a move/resize event was likely caused by PaperWM itself
+---@param window Window
+---@return boolean
+function Windows.isFrameEventSuppressed(window)
+    return frame_event_suppression[window:id()] ~= nil
+end
+
+---return the frame PaperWM should use for layout calculations
+---@param window Window
+---@return Frame
+function Windows.getFrame(window)
+    local cached = Windows.PaperWM.state.windowFrame(window:id())
+    return copyFrame(cached or window:frame())
+end
+
+---cache the frame PaperWM requested for a window
+---@param window Window
+---@param frame Frame
+function Windows.setFrameCache(window, frame)
+    Windows.PaperWM.state.setWindowFrame(window:id(), copyFrame(frame))
+end
+
+---discard PaperWM's cached requested frame for a window
+---@param window Window
+function Windows.invalidateFrame(window)
+    Windows.PaperWM.state.clearWindowFrame(window:id())
+end
+
 ---return the first window that's completely on the screen
 ---@param space Space space to lookup windows
 ---@param screen_frame Frame the coordinates of the screen
@@ -42,11 +118,12 @@ function Windows.getFirstVisibleWindow(space, screen_frame, direction)
 
     for _, windows in ipairs(Windows.PaperWM.state.windowList(space)) do
         local window = windows[1] -- take first window in column
+        local frame = Windows.getFrame(window)
         local d = (function()
             if direction == Direction.LEFT then
-                return window:frame().x - screen_frame.x
+                return frame.x - screen_frame.x
             elseif direction == Direction.RIGHT then
-                return screen_frame.x2 - window:frame().x2
+                return screen_frame.x2 - frame.x2
             end
         end)() or math.huge
         if d >= 0 and d < on_screen_distance then
@@ -172,12 +249,16 @@ function Windows.addWindow(add_window)
     -- We can't query whether an exiting hs.window is a tab or not after creation
     local apple <const> = "com.apple"
     local safari <const> = "com.apple.Safari"
+    local finder <const> = "com.apple.finder"
+    local app <const> = add_window:application()
+    local bundle_id <const> = app and type(app.bundleID) == "function" and app:bundleID() or ""
     if add_window:tabCount() > 1
-        and add_window:application():bundleID():sub(1, #apple) == apple
-        and add_window:application():bundleID():sub(1, #safari) ~= safari then
-        -- It's mostly built-in Apple apps like Finder and Terminal whose tabs
-        -- show up as separate windows. Third party apps like Microsoft Office
-        -- use tabs that are all contained within one window and tile fine.
+        and bundle_id:sub(1, #apple) == apple
+        and bundle_id:sub(1, #safari) ~= safari
+        and bundle_id ~= finder then
+        -- It's mostly built-in Apple apps like Terminal whose tabs show up as
+        -- separate windows. Third party apps like Microsoft Office use tabs
+        -- that are all contained within one window and tile fine.
         hs.notify.show("PaperWM", "Windows with tabs are not supported!",
             "See https://github.com/mogenson/PaperWM.spoon/issues/39")
         return
@@ -212,9 +293,9 @@ function Windows.addWindow(add_window)
         (Windows.PaperWM.state.prev_focused_window:id() ~= add_window:id()) then -- insert to the right
         add_column = Windows.PaperWM.state.windowIndex(Windows.PaperWM.state.prev_focused_window).col + 1
     else
-        local x = add_window:frame().center.x
+        local x = Windows.getFrame(add_window).center.x
         for col, windows in ipairs(Windows.PaperWM.state.windowList(space)) do
-            if x < windows[1]:frame().center.x then
+            if x < Windows.getFrame(windows[1]).center.x then
                 add_column = col     -- insert left of window
                 break                -- add_window will take this window's column
             else                     -- everything after insert column will be pushed right
@@ -229,7 +310,7 @@ function Windows.addWindow(add_window)
     local default_width = Windows.getAppDefaultWidth(add_window)
 
     if default_width then
-        local frame = add_window:frame()
+        local frame = Windows.getFrame(add_window)
         frame.w = default_width
 
         Windows.moveWindow(add_window, frame)
@@ -275,6 +356,9 @@ function Windows.removeWindow(remove_window, skip_new_window_focus)
 
     -- remove watcher
     Windows.PaperWM.state.uiWatcherDelete(remove_window:id())
+
+    -- clear cached geometry
+    Windows.invalidateFrame(remove_window)
 
     -- clear window position
     Windows.PaperWM.state.xPositions(remove_index.space)[remove_window:id()] = nil
@@ -462,8 +546,8 @@ function Windows.swapWindows(direction)
         end
 
         -- move focused window to target column location
-        local focused_frame = focused_window:frame()
-        local target_frame = columns[target_column][1]:frame()
+        local focused_frame = Windows.getFrame(focused_window)
+        local target_frame = Windows.getFrame(columns[target_column][1])
         focused_frame.x = target_frame.x
         Windows.moveWindow(focused_window, focused_frame)
 
@@ -500,7 +584,7 @@ function Windows.centerWindow()
     end
 
     -- get global coordinates
-    local focused_frame = focused_window:frame()
+    local focused_frame = Windows.getFrame(focused_window)
     local screen_frame = focused_window:screen():frame()
 
     -- center window
@@ -535,7 +619,7 @@ function Windows.moveToSideEdge(direction)
         return
     end
 
-    local focused_frame = focused_window:frame()
+    local focused_frame = Windows.getFrame(focused_window)
     local canvas = Windows.getCanvas(screen)
     if direction == Direction.LEFT then
         focused_frame.x = canvas.x
@@ -562,7 +646,7 @@ function Windows.toggleWindowFullWidth()
         end
 
         local canvas = Windows.getCanvas(focused_window:screen())
-        local focused_frame = focused_window:frame()
+        local focused_frame = Windows.getFrame(focused_window)
         local id = focused_window:id()
 
         local width = width_cache[id]
@@ -643,7 +727,7 @@ function Windows.cycleWindowSize(direction, cycle_direction)
     end
 
     local canvas = Windows.getCanvas(focused_window:screen())
-    local focused_frame = focused_window:frame()
+    local focused_frame = Windows.getFrame(focused_window)
 
     if direction == Direction.WIDTH then
         local new_width = findNewSize(canvas.w, focused_frame.w, cycle_direction, Direction.WIDTH)
@@ -682,7 +766,7 @@ function Windows.increaseWindowSize(direction, scale)
     end
 
     local canvas = Windows.getCanvas(focused_window:screen())
-    local focused_frame = focused_window:frame()
+    local focused_frame = Windows.getFrame(focused_window)
 
     if direction == Direction.WIDTH then
         local diff = canvas.w * 0.1 * scale
@@ -716,7 +800,7 @@ local function tile_column_equaly(windows)
     local canvas = Windows.getCanvas(first_window:screen())
     local bottom_gap = Windows.getGap("bottom")
     local bounds = {
-        x = first_window:frame().x,
+        x = Windows.getFrame(first_window).x,
         x2 = nil,
         y = canvas.y,
         y2 = canvas.y2,
@@ -811,7 +895,7 @@ function Windows.barfWindow()
     table.insert(Windows.PaperWM.state.windowList(focused_index.space), target_column, { focused_window })
 
     -- move focused window to target column location
-    local focused_frame = focused_window:frame()
+    local focused_frame = Windows.getFrame(focused_window)
     focused_frame.x = focused_frame.x2 + Windows.getGap("right")
     Windows.moveWindow(focused_window, focused_frame)
 
@@ -881,12 +965,15 @@ function Windows.moveWindow(window, frame)
     local padding <const> = 0.02
     local id = window:id()
 
-    if frame == window:frame() then
+    if frameEquals(frame, Windows.getFrame(window)) then
         Windows.PaperWM.logger.v("no change in window frame")
+        Windows.setFrameCache(window, frame)
         return
     end
 
     Windows.PaperWM.state.uiWatcherStop(id)
+    Windows.setFrameCache(window, frame)
+    suppressFrameEvents(id, Window.animationDuration + padding + 0.25)
     window:setFrame(frame)
     Timer.doAfter(Window.animationDuration + padding, function()
         Windows.PaperWM.state.uiWatcherStart(id)
