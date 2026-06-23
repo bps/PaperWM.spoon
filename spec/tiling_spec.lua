@@ -103,6 +103,30 @@ describe("PaperWM.tiling", function()
             assert.are.equal(100, frame2.w)
             assert.are.equal(692, frame2.y2) -- tileColumn sets y2
         end)
+
+        it("should ignore an untiled focused window when choosing an anchor", function()
+            mock_paperwm.external_bar = nil
+            local refreshed = false
+            local refresh_windows = Windows.refreshWindows
+            Windows.refreshWindows = function() refreshed = true end
+
+            local ok, err = pcall(function()
+                local win1 = mock_window(101, "Window 1", { x = 0, y = 0, w = 100, h = 100 })
+                local win2 = mock_window(102, "Window 2", { x = 200, y = 0, w = 100, h = 100 })
+                local untiled = mock_window(999, "Untiled Window", { x = 50, y = 0, w = 100, h = 100 })
+                Windows.addWindow(win1)
+                Windows.addWindow(win2)
+                focused_window = untiled
+
+                Tiling.tileSpace(1)
+
+                assert.is_false(refreshed)
+                assert.are.equal(8, win1:frame().x)
+                assert.are.equal(116, win2:frame().x)
+            end)
+            Windows.refreshWindows = refresh_windows
+            assert(ok, err)
+        end)
     end)
 
     describe("tileColumn", function()

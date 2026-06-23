@@ -68,7 +68,7 @@ end
 ---tile all column in a space by moving and resizing windows
 ---optionally starting with anchor_window and moving out
 ---@param space Space
----@param anchor_window Window
+---@param anchor_window Window|nil
 function Tiling.tileSpace(space, anchor_window)
     if not space or Spaces.spaceType(space) ~= "user" then
         Tiling.PaperWM.logger.e("current space invalid")
@@ -86,14 +86,21 @@ function Tiling.tileSpace(space, anchor_window)
         return Fnutils.contains(Spaces.windowSpaces(window), space)
     end
 
-    -- if anchor window is in space, tile from that. otherwise use focused window
-    anchor_window = anchor_window or (function()
+    local function tiledWindowOnSpace(window)
+        local index = window and Tiling.PaperWM.state.windowIndex(window)
+        return index and index.space == space
+            and not Tiling.PaperWM.floating.isFloating(window)
+            and windowOnSpace(window)
+    end
+
+    -- if anchor window is tiled on space, tile from that. otherwise use focused window
+    anchor_window = (function()
+        if tiledWindowOnSpace(anchor_window) then return anchor_window end
+
         local focused_window = Window.focusedWindow()
-        if focused_window and not Tiling.PaperWM.floating.isFloating(focused_window) and windowOnSpace(focused_window) then
-            return focused_window
-        else
-            return Tiling.PaperWM.windows.getFirstVisibleWindow(space, screen:frame())
-        end
+        if tiledWindowOnSpace(focused_window) then return focused_window end
+
+        return Tiling.PaperWM.windows.getFirstVisibleWindow(space, screen:frame())
     end)()
 
     if not anchor_window or not windowOnSpace(anchor_window) then
