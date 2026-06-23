@@ -29,7 +29,7 @@ function M.mock_window(id, title, frame)
             }
         end,
         focus = function() end,
-        setFrame = function(new_frame) frame = new_frame end,
+        setFrame = function(_, new_frame) frame = new_frame end,
         screen = function() return M.mock_screen() end,
     }
 end
